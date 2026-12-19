@@ -29,6 +29,8 @@ typedef enum {
     PANEL_WIFI_SETUP_SCAN,
     PANEL_WIFI_SETUP_CREDENTIALS,
     PANEL_WIFI_SETUP_PROGRESS,
+    /* QR read by the OnOfre app; the default page while offline. */
+    PANEL_WIFI_SETUP_QR,
 } panel_wifi_setup_page_t;
 
 bool panel_ui_parse_port(const char *text, uint16_t *port);
@@ -65,6 +67,11 @@ bool panel_ui_wifi_methods_need_refresh(panel_wifi_setup_page_t page,
 panel_wifi_setup_page_t panel_ui_wifi_page_after_state(
     panel_wifi_setup_page_t current, panel_wifi_state_t state);
 panel_wifi_setup_page_t panel_ui_wifi_change_network_page(void);
+panel_wifi_setup_page_t panel_ui_wifi_initial_page(bool online);
+/* Progress that started from the QR page (the phone app sent the network)
+ * returns to the QR on failure instead of opening the touchscreen keyboard. */
+panel_wifi_setup_page_t panel_ui_wifi_qr_progress_page_after_state(
+    panel_wifi_state_t state);
 
 #ifdef __cplusplus
 }

@@ -45,6 +45,9 @@ esp_err_t panel_wifi_init(void);
 void panel_wifi_start_processing(void);
 esp_err_t panel_wifi_request_scan(void);
 esp_err_t panel_wifi_request_connect(const char *ssid, const char *password);
+// Starts (or restarts with a new SSID and code) the temporary setup AP used
+// by the phone app and the browser portal. Works while connected (AP+STA).
+esp_err_t panel_wifi_request_setup_portal(void);
 esp_err_t panel_wifi_forget(void);
 bool panel_wifi_receive(panel_wifi_event_t *event, TickType_t timeout);
 void panel_wifi_get_diagnostics(panel_wifi_diagnostics_t *diagnostics);

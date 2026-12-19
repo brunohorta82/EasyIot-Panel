@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "panel_portal_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,12 +32,6 @@ typedef struct {
     panel_portal_network_t networks[PANEL_PORTAL_NETWORK_MAX];
 } panel_portal_config_t;
 
-typedef enum {
-    PANEL_PORTAL_READY = 0,
-    PANEL_PORTAL_CONNECTING,
-    PANEL_PORTAL_AUTH_FAILED,
-    PANEL_PORTAL_CONNECT_FAILED,
-} panel_portal_status_t;
 
 esp_err_t panel_portal_start(const panel_portal_config_t *config);
 void panel_portal_stop(void);

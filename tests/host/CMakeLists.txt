@@ -317,3 +317,18 @@ target_compile_options(panel_environment_protocol_test PRIVATE
 set_target_properties(panel_environment_protocol_test PROPERTIES
     C_STANDARD 11 CXX_STANDARD 17)
 add_test(NAME panel_environment_protocol COMMAND panel_environment_protocol_test)
+
+add_executable(panel_portal_api_test
+    test_panel_portal_api.cpp
+    ../../components/panel_portal/panel_portal_api.c
+    ../../components/panel_portal/panel_portal_form.c
+    ${IDF_PATH}/components/json/cJSON/cJSON.c)
+target_include_directories(panel_portal_api_test PRIVATE
+    ../../components/panel_portal/include
+    ${IDF_PATH}/components/json/cJSON)
+target_compile_options(panel_portal_api_test PRIVATE
+    -Wall -Wextra -Werror -Wpedantic)
+set_target_properties(panel_portal_api_test PROPERTIES
+    C_STANDARD 11
+    CXX_STANDARD 17)
+add_test(NAME panel_portal_api COMMAND panel_portal_api_test)

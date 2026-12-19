@@ -88,6 +88,8 @@ typedef struct {
     bool (*connect_requested)(const char *ssid, const char *password,
                               void *context);
     void (*forget_requested)(void *context);
+    // Shows the setup QR: starts the temporary AP used by the phone app.
+    bool (*setup_portal_requested)(void *context);
     void *context;
 } panel_ui_actions_t;
 

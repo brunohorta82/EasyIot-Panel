@@ -9,12 +9,14 @@
 #include "esp_http_server.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "panel_portal_access.h"
+#include "panel_portal_api.h"
 #include "panel_portal_dns.h"
 #include "panel_portal_form.h"
 #include "panel_portal_html.h"
@@ -155,6 +157,28 @@ static esp_err_t deny_non_ap(httpd_req_t *request)
                            HTTPD_RESP_USE_STRLEN);
 }
 
+static bool read_body(httpd_req_t *request, char *body, size_t capacity,
+                      size_t *received)
+{
+    *received = 0;
+    if (request->content_len <= 0 ||
+        (size_t)request->content_len >= capacity)
+        return false;
+    while (*received < (size_t)request->content_len) {
+        const int result = httpd_req_recv(
+            request, body + *received,
+            (size_t)request->content_len - *received);
+        if (result == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (result <= 0) {
+            memset(body, 0, capacity);
+            return false;
+        }
+        *received += (size_t)result;
+    }
+    body[*received] = '\0';
+    return true;
+}
+
 static esp_err_t root_get(httpd_req_t *request)
 {
     if (!request_is_from_ap(request)) return deny_non_ap(request);
@@ -224,18 +248,7 @@ static esp_err_t connect_post(httpd_req_t *request)
 
     char body[HTTP_BODY_MAX + 1];
     size_t received = 0;
-    while (received < (size_t)request->content_len) {
-        const int result = httpd_req_recv(
-            request, body + received,
-            (size_t)request->content_len - received);
-        if (result == HTTPD_SOCK_ERR_TIMEOUT) continue;
-        if (result <= 0) {
-            memset(body, 0, sizeof(body));
-            return ESP_FAIL;
-        }
-        received += (size_t)result;
-    }
-    body[received] = '\0';
+    if (!read_body(request, body, sizeof(body), &received)) return ESP_FAIL;
 
     panel_portal_credentials_t credentials;
     const bool valid = panel_portal_parse_form(body, received, &credentials);
@@ -288,6 +301,15 @@ static esp_err_t status_get(httpd_req_t *request)
             "<h1>Authentication failed</h1><p>Check the network password and try again.</p>"
             "<p><a href='/'>Return to setup</a></p>",
             HTTPD_RESP_USE_STRLEN);
+    case PANEL_PORTAL_CONNECTED:
+        return httpd_resp_send(
+            request,
+            "<!doctype html><meta name=viewport content='width=device-width'>"
+            "<style>body{background:#090d11;color:#e8edf2;font:18px system-ui;padding:32px}"
+            "h1{color:#9be000}</style><h1>Connected</h1>"
+            "<p>The panel joined your Wi-Fi. This setup network closes in a moment.</p>",
+            HTTPD_RESP_USE_STRLEN);
+    case PANEL_PORTAL_NO_AP:
     case PANEL_PORTAL_CONNECT_FAILED:
         return httpd_resp_send(
             request,
@@ -313,6 +335,115 @@ static esp_err_t status_get(httpd_req_t *request)
         return httpd_resp_send(request, "Open panel setup",
                                HTTPD_RESP_USE_STRLEN);
     }
+}
+
+static esp_err_t send_json(httpd_req_t *request, const char *status,
+                           const char *body)
+{
+    if (status) httpd_resp_set_status(request, status);
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, body, HTTPD_RESP_USE_STRLEN);
+}
+
+/* GET /api/info: same shape as an EasyIot board, plus "kind" so the apps can
+ * skip cloud adoption for a panel. The chip id is the station MAC. */
+static esp_err_t api_info_get(httpd_req_t *request)
+{
+    if (!request_is_from_ap(request)) return deny_non_ap(request);
+    uint8_t mac[6] = {0};
+    (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char version[40];
+    if (!panel_portal_json_escape(esp_app_get_description()->version, version,
+                                  sizeof(version)))
+        version[0] = '\0';
+    char body[256];
+    const int written = snprintf(
+        body, sizeof(body),
+        "{\"chipId\":\"%02x%02x%02x%02x%02x%02x\",\"version\":\"%s\","
+        "\"name\":\"EasyIot Panel\",\"kind\":\"panel\","
+        "\"needsTemplate\":false,\"templates\":[]}",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], version);
+    if (written <= 0 || written >= (int)sizeof(body))
+        return send_json(request, "500 Internal Server Error",
+                         "{\"error\":\"internal\"}");
+    return send_json(request, NULL, body);
+}
+
+/* GET /api/scan: the networks collected when the setup AP started. The
+ * radio cannot rescan without dropping the phone, so the list is fixed. */
+static esp_err_t api_scan_get(httpd_req_t *request)
+{
+    if (!request_is_from_ap(request)) return deny_non_ap(request);
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    esp_err_t result =
+        httpd_resp_send_chunk(request, "{\"networks\":[", HTTPD_RESP_USE_STRLEN);
+    bool first = true;
+    for (uint8_t index = 0;
+         result == ESP_OK && index < s_config.network_count; ++index) {
+        char escaped[(PANEL_PORTAL_NETWORK_SSID_MAX * 6) + 1];
+        if (!panel_portal_json_escape(s_config.networks[index].ssid, escaped,
+                                      sizeof(escaped)))
+            continue;
+        char item[260];
+        const int written = snprintf(
+            item, sizeof(item), "%s{\"ssid\":\"%s\",\"rssi\":%d,\"secure\":%s}",
+            first ? "" : ",", escaped, (int)s_config.networks[index].rssi,
+            s_config.networks[index].secured ? "true" : "false");
+        if (written <= 0 || written >= (int)sizeof(item)) continue;
+        first = false;
+        result = httpd_resp_send_chunk(request, item, HTTPD_RESP_USE_STRLEN);
+    }
+    if (result == ESP_OK)
+        result = httpd_resp_send_chunk(request, "]}", HTTPD_RESP_USE_STRLEN);
+    if (result == ESP_OK) result = httpd_resp_send_chunk(request, NULL, 0);
+    return result;
+}
+
+/* POST /api/wifi {"ssid","password"}: answers 202 at once; the result is
+ * read from /api/wifi/status while the panel keeps this AP up. */
+static esp_err_t api_wifi_post(httpd_req_t *request)
+{
+    if (!request_is_from_ap(request)) return deny_non_ap(request);
+    char body[PANEL_PORTAL_JSON_MAX + 1];
+    size_t received = 0;
+    if (!read_body(request, body, sizeof(body), &received))
+        return send_json(request, "400 Bad Request",
+                         "{\"error\":\"invalid_request\"}");
+
+    panel_portal_credentials_t credentials;
+    const panel_portal_json_result_t parsed =
+        panel_portal_parse_json(body, received, &credentials);
+    memset(body, 0, sizeof(body));
+    if (parsed != PANEL_PORTAL_JSON_OK) {
+        char error[64];
+        snprintf(error, sizeof(error), "{\"error\":\"%s\"}",
+                 panel_portal_json_error_code(parsed));
+        return send_json(request, "400 Bad Request", error);
+    }
+
+    const esp_err_t queued = s_config.submit
+                                 ? s_config.submit(credentials.ssid,
+                                                   credentials.password,
+                                                   s_config.context)
+                                 : ESP_ERR_INVALID_STATE;
+    panel_portal_clear_credentials(&credentials);
+    if (queued != ESP_OK)
+        return send_json(request, "409 Conflict", "{\"error\":\"busy\"}");
+
+    s_status = PANEL_PORTAL_CONNECTING;
+    ESP_LOGI(TAG, "Wi-Fi received from the phone app");
+    return send_json(request, "202 Accepted", "{\"state\":\"connecting\"}");
+}
+
+static esp_err_t api_wifi_status_get(httpd_req_t *request)
+{
+    if (!request_is_from_ap(request)) return deny_non_ap(request);
+    char body[48];
+    snprintf(body, sizeof(body), "{\"state\":\"%s\"}",
+             panel_portal_api_state(s_status));
+    return send_json(request, NULL, body);
 }
 
 static esp_err_t redirect_404(httpd_req_t *request, httpd_err_code_t error)
@@ -388,6 +519,10 @@ esp_err_t panel_portal_start(const panel_portal_config_t *config)
     http_config.lru_purge_enable = true;
     http_config.recv_wait_timeout = 5;
     http_config.send_wait_timeout = 5;
+    /* HTML portal (3) + JSON setup API shared with the apps (4). */
+    http_config.max_uri_handlers = 8;
+    /* JSON bodies up to PANEL_PORTAL_JSON_MAX are read on the handler stack. */
+    http_config.stack_size = 6144;
     esp_err_t result = httpd_start(&s_server, &http_config);
     if (result != ESP_OK) goto failed;
 
@@ -400,7 +535,25 @@ esp_err_t panel_portal_start(const panel_portal_config_t *config)
     const httpd_uri_t status = {
         .uri = "/status", .method = HTTP_GET, .handler = status_get,
     };
+    const httpd_uri_t api_info = {
+        .uri = "/api/info", .method = HTTP_GET, .handler = api_info_get,
+    };
+    const httpd_uri_t api_scan = {
+        .uri = "/api/scan", .method = HTTP_GET, .handler = api_scan_get,
+    };
+    const httpd_uri_t api_wifi = {
+        .uri = "/api/wifi", .method = HTTP_POST, .handler = api_wifi_post,
+    };
+    const httpd_uri_t api_wifi_status = {
+        .uri = "/api/wifi/status", .method = HTTP_GET,
+        .handler = api_wifi_status_get,
+    };
     if ((result = httpd_register_uri_handler(s_server, &root)) != ESP_OK ||
+        (result = httpd_register_uri_handler(s_server, &api_info)) != ESP_OK ||
+        (result = httpd_register_uri_handler(s_server, &api_scan)) != ESP_OK ||
+        (result = httpd_register_uri_handler(s_server, &api_wifi)) != ESP_OK ||
+        (result = httpd_register_uri_handler(s_server, &api_wifi_status)) !=
+            ESP_OK ||
         (result = httpd_register_uri_handler(s_server, &connect)) != ESP_OK ||
         (result = httpd_register_uri_handler(s_server, &status)) != ESP_OK ||
         (result = httpd_register_err_handler(
