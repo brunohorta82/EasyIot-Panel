@@ -102,20 +102,19 @@ int main()
                                           payload, sizeof(payload)),
             "a normal QR payload must fit");
     require(std::strcmp(payload,
-                        "https://cloudio.bhonofre.pt/painel#s=EasyIot-Panel-"
-                        "AB12&c=CODE234567") == 0,
+                        "onofre://painel?s=EasyIot-Panel-AB12&c=CODE234567") ==
+                0,
             "QR payload format");
     require(panel_portal_build_qr_payload("A B&c", "x#y", payload,
                                           sizeof(payload)),
             "reserved characters must be encoded");
-    require(std::strcmp(payload, "https://cloudio.bhonofre.pt/painel#s=A%20B%"
-                                 "26c&c=x%23y") == 0,
+    require(std::strcmp(payload, "onofre://painel?s=A%20B%26c&c=x%23y") == 0,
             "percent encoding of reserved characters");
     require(!panel_portal_build_qr_payload("", "CODE", payload,
                                            sizeof(payload)) &&
                 payload[0] == '\0',
             "missing ssid yields no payload");
-    char small[40];
+    char small[24];
     require(!panel_portal_build_qr_payload("EasyIot-Panel-AB12", "CODE234567",
                                            small, sizeof(small)) &&
                 small[0] == '\0',

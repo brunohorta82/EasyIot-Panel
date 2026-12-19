@@ -192,21 +192,21 @@ void panel_wifi_setup_view_create_qr(
             lv_obj_del(code);
         }
 
-        qr_step(screen, "1", "Open the phone camera and point it at the code",
+        qr_step(screen, "1", "Point the phone camera at the code",
                 QR_TOP + 2);
-        qr_step(screen, "2", "The OnOfre app opens and sends your home Wi-Fi",
-                QR_TOP + 56);
-        qr_step(screen, "3", "This screen moves on by itself", QR_TOP + 110);
+        qr_step(screen, "2", "The OnOfre app sends your home Wi-Fi",
+                QR_TOP + 46);
+        qr_step(screen, "3", "This screen moves on by itself", QR_TOP + 90);
 
-        char fallback[96];
+        char fallback[112];
         snprintf(fallback, sizeof(fallback),
-                 "No app? Join %s\ncode %s - open 192.168.4.1",
+                 "No app? Join Wi-Fi\n%s\ncode %s\nthen open 192.168.4.1",
                  portal_ssid, portal_code);
         lv_obj_t *no_app = label(screen, fallback, panel_theme_font_caption(),
                                  PANEL_COLOR_MUTED);
-        lv_obj_set_pos(no_app, QR_TEXT_X, QR_TOP + 150);
+        lv_obj_set_pos(no_app, QR_TEXT_X, QR_TOP + 136);
         lv_obj_set_width(no_app, QR_TEXT_WIDTH);
-        lv_label_set_long_mode(no_app, LV_LABEL_LONG_WRAP);
+        lv_label_set_long_mode(no_app, LV_LABEL_LONG_CLIP);
     } else {
         lv_obj_set_style_border_width(frame, 1, 0);
         lv_obj_set_style_border_color(frame,

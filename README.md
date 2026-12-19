@@ -35,6 +35,24 @@ screens below use sample networks and devices.
 
 #### Connect the panel to Wi-Fi
 
+Without a saved network the panel opens **Connect to Wi-Fi** with a QR code.
+
+1. Point the phone camera at the code. The OnOfre app opens, joins the panel's
+   temporary network, and sends your home Wi-Fi. If the phone is on a network
+   saved in the app, nothing else is asked; otherwise pick the network and
+   enter its password in the app.
+2. The panel shows **Connecting** and opens **Home** when it joins the network.
+   The temporary network closes about 20 seconds later.
+
+The QR and its code are valid for 10 minutes and change every time. After that,
+tap **Show QR** for a new one.
+
+**Without the app**, join the Wi-Fi network and code printed next to the QR,
+then open `http://192.168.4.1` (the page usually opens by itself). Pick your
+Wi-Fi network, enter its password, and tap **Connect panel**.
+
+**On the panel itself**, tap **Set up on screen**:
+
 1. On **Network setup**, tap **Scan networks**.
 2. Select your network and tap **Use selected network**. For a hidden network,
    go back and choose **Enter manually**.
@@ -43,16 +61,8 @@ screens below use sample networks and devices.
 
 <img src="docs/screenshots/available-networks.png" width="320" alt="Available Networks screen with a network selected above Use Selected Network">
 
-If the screen shows **Phone Wi-Fi** and **Setup code**, you can set up Wi-Fi
-from a phone. Join the displayed temporary network using the setup code.
-If your phone reports that this network has no internet, stay connected to it
-while you finish setup.
-Open the setup page, or enter `http://192.168.4.1` in your browser if the page
-doesn’t open automatically. Tap the search icon to pick your normal Wi-Fi
-network, or type the network name. Enter its password and tap **Connect panel**.
-Your phone may disconnect from the temporary network when the panel joins Wi-Fi.
-
-To switch networks later, open **Menu → Settings → Wi-Fi → Scan networks**.
+To switch networks later, open **Menu → Settings → Wi-Fi** and choose
+**Set up with the app** or **Scan networks**.
 
 #### Add a board and choose controls
 

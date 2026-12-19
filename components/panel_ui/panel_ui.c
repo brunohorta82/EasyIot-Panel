@@ -1494,6 +1494,10 @@ static void render_wifi_setup(void)
             dashboard_return_available(), setup_back_event,
             wifi_method_app_event, wifi_method_scan_event,
             wifi_method_manual_event, forget_event, &handles);
+        /* Only a connected network can be forgotten; later Wi-Fi events keep
+         * this in sync, but the page is also drawn without one (from QR). */
+        if (handles.forget && !s_dashboard_wifi_online)
+            lv_obj_add_flag(handles.forget, LV_OBJ_FLAG_HIDDEN);
     }
     s_status_badge = handles.status_badge;
     s_status_detail = handles.status;

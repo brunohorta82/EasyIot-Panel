@@ -5,7 +5,10 @@
 
 #include "cJSON.h"
 
-static const char QR_PREFIX[] = "https://cloudio.bhonofre.pt/painel#s=";
+/* Custom scheme already registered by both OnOfre apps (like onofre://qr-login),
+ * so the phone camera opens the app directly. An https link would open the
+ * browser unless its path is declared as a Universal Link / App Link. */
+static const char QR_PREFIX[] = "onofre://painel?s=";
 
 static bool is_hex(char value)
 {

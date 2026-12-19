@@ -16,7 +16,7 @@ extern "C" {
 
 enum {
     PANEL_PORTAL_JSON_MAX = 512,
-    /* https://cloudio.bhonofre.pt/painel#s=<ssid>&c=<code>, percent-encoded. */
+    /* onofre://painel?s=<ssid>&c=<code>, percent-encoded. */
     PANEL_PORTAL_QR_PAYLOAD_MAX = 160,
 };
 
