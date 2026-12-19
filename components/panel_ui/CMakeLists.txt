@@ -20,4 +20,5 @@ idf_component_register(
          "onofre_logo_light.c"
     INCLUDE_DIRS "include"
     REQUIRES easyiot_discovery easyiot_session esp_app_format lvgl panel_environment
-             panel_display_power panel_storage panel_time panel_updates panel_wifi)
+             panel_display_power panel_portal panel_storage panel_time panel_updates
+             panel_wifi)

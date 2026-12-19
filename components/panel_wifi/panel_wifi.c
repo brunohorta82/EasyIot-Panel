@@ -26,6 +26,9 @@ enum {
     // constrained) and provide a measured safety margin for both paths.
     MANAGER_TASK_STACK = 8192,
     PORTAL_TIMEOUT_MINUTES = 10,
+    // After joining the requested network the setup AP stays up this long so
+    // the phone app can read "connected" from /api/wifi/status.
+    PORTAL_SUCCESS_GRACE_SECONDS = 20,
 };
 
 typedef enum {
@@ -38,6 +41,7 @@ typedef enum {
     MESSAGE_COMMAND_CONNECT,
     MESSAGE_COMMAND_FORGET,
     MESSAGE_PORTAL_TIMEOUT,
+    MESSAGE_COMMAND_PORTAL,
 } manager_message_type_t;
 
 typedef enum {
@@ -77,6 +81,8 @@ static panel_wifi_state_t s_state = PANEL_WIFI_UNCONFIGURED;
 static panel_wifi_state_t s_state_before_scan = PANEL_WIFI_UNCONFIGURED;
 static bool s_portal_active;
 static bool s_portal_timed_out;
+static bool s_portal_closing;
+static char s_online_address[16];
 static volatile bool s_ignore_portal_scan_done;
 static char s_portal_ssid[PANEL_WIFI_PORTAL_SSID_MAX + 1];
 static char s_portal_code[PANEL_WIFI_PORTAL_CODE_MAX + 1];
@@ -307,6 +313,7 @@ static void stop_portal(void)
     (void)esp_timer_stop(s_portal_timer);
     panel_portal_stop();
     s_portal_active = false;
+    s_portal_closing = false;
     secure_zero(s_portal_code, sizeof(s_portal_code));
     memset(s_portal_ssid, 0, sizeof(s_portal_ssid));
     const esp_err_t result = esp_wifi_set_mode(WIFI_MODE_STA);
@@ -318,6 +325,7 @@ static void stop_portal(void)
 static esp_err_t start_portal(void)
 {
     if (s_portal_active) return ESP_OK;
+    s_portal_closing = false;
     generate_portal_identity();
     wifi_config_t ap_config = {0};
     strlcpy((char *)ap_config.ap.ssid, s_portal_ssid,
@@ -362,6 +370,19 @@ failed:
     memset(s_portal_ssid, 0, sizeof(s_portal_ssid));
     (void)esp_wifi_set_mode(WIFI_MODE_STA);
     return result;
+}
+
+// Keeps the setup AP up for a short while after the panel joined a network,
+// so a phone app polling /api/wifi/status sees the result before it closes.
+static void close_portal_after_grace(void)
+{
+    if (!s_portal_active || s_portal_closing) return;
+    s_portal_closing = true;
+    (void)esp_timer_stop(s_portal_timer);
+    if (esp_timer_start_once(s_portal_timer,
+                             PORTAL_SUCCESS_GRACE_SECONDS * 1000000ULL) !=
+        ESP_OK)
+        stop_portal();
 }
 
 static esp_err_t apply_credentials_and_connect(void)
@@ -694,6 +715,8 @@ static void manager_task(void *context)
                         s_save_after_connect, s_auth_failure_count)) {
                     (void)esp_timer_stop(s_retry_timer);
                     record_issue(PANEL_WIFI_ISSUE_AUTHENTICATION, false);
+                    if (s_portal_active && s_save_after_connect)
+                        panel_portal_set_status(PANEL_PORTAL_AUTH_FAILED);
                     strlcpy(s_rejected_ssid, s_credentials.ssid,
                             sizeof(s_rejected_ssid));
                     s_has_credentials = false;
@@ -706,10 +729,16 @@ static void manager_task(void *context)
             } else {
                 s_auth_failure_count = 0;
                 schedule_reconnect(PANEL_WIFI_ISSUE_LINK_LOST);
+                // The panel keeps retrying, but a phone app waiting on the
+                // result should learn now that the network is out of reach.
+                if (s_portal_active && s_save_after_connect &&
+                    message.data.disconnect_reason == WIFI_REASON_NO_AP_FOUND)
+                    panel_portal_set_status(PANEL_PORTAL_NO_AP);
             }
             break;
 
         case MESSAGE_GOT_IP: {
+            const bool requested_network = s_save_after_connect;
             (void)esp_timer_stop(s_retry_timer);
             s_reconnect_attempt = 0;
             s_auth_failure_count = 0;
@@ -745,7 +774,12 @@ static void manager_task(void *context)
                     break;
                 }
             }
-            stop_portal();
+            strlcpy(s_online_address, address, sizeof(s_online_address));
+            if (s_portal_active) {
+                if (requested_network)
+                    panel_portal_set_status(PANEL_PORTAL_CONNECTED);
+                close_portal_after_grace();
+            }
             publish_state(PANEL_WIFI_ONLINE, address);
             secure_zero(s_credentials.password,
                         sizeof(s_credentials.password));
@@ -819,10 +853,36 @@ static void manager_task(void *context)
             begin_saved_network_selection();
             break;
 
+        case MESSAGE_COMMAND_PORTAL: {
+            // Shown again on request (QR expired, or changing networks from
+            // a connected panel). A new SSID and code are generated each time.
+            s_portal_timed_out = false;
+            if (s_portal_active && s_portal_closing) stop_portal();
+            const esp_err_t portal = start_portal();
+            if (portal != ESP_OK) {
+                record_issue(PANEL_WIFI_ISSUE_SETUP_PORTAL, false);
+                ESP_LOGE(TAG, "Phone setup could not start: %s",
+                         esp_err_to_name(portal));
+            }
+            publish_state(s_state,
+                          s_state == PANEL_WIFI_ONLINE
+                              ? s_online_address
+                              : (portal == ESP_OK ? "Phone setup available"
+                                                  : "Phone setup unavailable"));
+            break;
+        }
+
         case MESSAGE_PORTAL_TIMEOUT:
             // The callback can already be queued when DHCP succeeds and stops
             // the portal timer. Do not let that stale message replace ONLINE.
             if (!s_portal_active) break;
+            if (s_portal_closing) {
+                stop_portal();
+                publish_state(s_state, s_state == PANEL_WIFI_ONLINE
+                                           ? s_online_address
+                                           : "Phone setup closed");
+                break;
+            }
             s_portal_timed_out = true;
             stop_portal();
             publish_state(s_has_credentials ? s_state
@@ -930,6 +990,14 @@ esp_err_t panel_wifi_request_connect(const char *ssid, const char *password)
     const BaseType_t queued = xQueueSend(s_manager_queue, &message, 0);
     secure_zero(&message.data.credentials, sizeof(message.data.credentials));
     return queued == pdTRUE ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t panel_wifi_request_setup_portal(void)
+{
+    const manager_message_t message = {.type = MESSAGE_COMMAND_PORTAL};
+    return xQueueSend(s_manager_queue, &message, 0) == pdTRUE
+               ? ESP_OK
+               : ESP_ERR_NO_MEM;
 }
 
 esp_err_t panel_wifi_forget(void)

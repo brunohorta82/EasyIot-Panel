@@ -296,5 +296,29 @@ int main()
             "forgotten credentials must return to setup methods");
     require(panel_ui_wifi_change_network_page() == PANEL_WIFI_SETUP_SCAN,
             "change network must open scan instead of manual credentials");
+    require(panel_ui_wifi_initial_page(false) == PANEL_WIFI_SETUP_QR,
+            "an offline panel must open the app QR first");
+    require(panel_ui_wifi_initial_page(true) == PANEL_WIFI_SETUP_METHODS,
+            "a connected panel must open the setup methods");
+    require(panel_ui_wifi_methods_need_refresh(PANEL_WIFI_SETUP_QR, false,
+                                               true),
+            "starting the phone portal must draw the QR");
+    require(panel_ui_wifi_methods_need_refresh(PANEL_WIFI_SETUP_QR, true,
+                                               false),
+            "stopping the phone portal must remove the stale QR");
+    require(panel_ui_wifi_page_after_state(PANEL_WIFI_SETUP_QR,
+                                           PANEL_WIFI_CONNECTING) ==
+                PANEL_WIFI_SETUP_PROGRESS,
+            "credentials sent by the app must show progress");
+    require(panel_ui_wifi_page_after_state(PANEL_WIFI_SETUP_QR,
+                                           PANEL_WIFI_RECONNECTING) ==
+                PANEL_WIFI_SETUP_QR,
+            "saved-network retries must keep the QR visible");
+    require(panel_ui_wifi_qr_progress_page_after_state(
+                PANEL_WIFI_AUTH_FAILED) == PANEL_WIFI_SETUP_QR,
+            "a wrong password from the app must return to the QR");
+    require(panel_ui_wifi_qr_progress_page_after_state(
+                PANEL_WIFI_RECONNECTING) == PANEL_WIFI_SETUP_PROGRESS,
+            "a transient retry must keep app progress visible");
     return 0;
 }

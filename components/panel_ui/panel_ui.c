@@ -22,6 +22,7 @@
 #include "panel_time_settings_view.h"
 #include "panel_updates_view.h"
 #include "panel_wifi_setup_view.h"
+#include "panel_portal_api.h"
 #include "panel_theme.h"
 #include "panel_startup_view.h"
 #include "panel_ui_policy.h"
@@ -172,6 +173,8 @@ static char s_wifi_selected_ssid[PANEL_WIFI_SSID_MAX_LEN + 1];
 static bool s_wifi_portal_active;
 static char s_wifi_portal_ssid[PANEL_WIFI_PORTAL_SSID_MAX + 1];
 static char s_wifi_portal_code[PANEL_WIFI_PORTAL_CODE_MAX + 1];
+/* Progress started from the QR page (network sent by the phone app). */
+static bool s_wifi_progress_from_qr;
 
 static void create_dashboard_view(void);
 static void create_arrange_view(bool capture_original);
@@ -589,6 +592,36 @@ static void wifi_method_manual_event(lv_event_t *event)
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     s_wifi_selected_ssid[0] = '\0';
     s_wifi_setup_page = PANEL_WIFI_SETUP_CREDENTIALS;
+    render_wifi_setup();
+}
+
+static void request_setup_portal(void)
+{
+    if (s_actions.setup_portal_requested)
+        (void)s_actions.setup_portal_requested(s_actions.context);
+}
+
+static void wifi_method_app_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    s_wifi_setup_page = PANEL_WIFI_SETUP_QR;
+    render_wifi_setup();
+    if (!s_wifi_portal_active) request_setup_portal();
+}
+
+static void wifi_qr_show_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    if (s_connect_button) lv_obj_add_state(s_connect_button, LV_STATE_DISABLED);
+    if (s_status_detail)
+        lv_label_set_text(s_status_detail, "Starting the phone setup network");
+    request_setup_portal();
+}
+
+static void wifi_qr_on_screen_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    s_wifi_setup_page = PANEL_WIFI_SETUP_METHODS;
     render_wifi_setup();
 }
 
@@ -1291,6 +1324,7 @@ static void connect_event(lv_event_t *event)
         return;
     }
     lv_textarea_set_text(s_password_input, "");
+    s_wifi_progress_from_qr = false;
     s_wifi_setup_page = PANEL_WIFI_SETUP_PROGRESS;
     render_wifi_setup();
 }
@@ -1313,6 +1347,20 @@ static void forget_event(lv_event_t *event)
         "The panel will disconnect and remove its saved Wi-Fi password. "
         "Network setup will be required again.",
         "FORGET", confirmation_cancel_event, wifi_forget_confirm_event);
+}
+
+/* Background scans publish touchscreen-oriented details ("Select a
+ * network"); the QR page explains the phone flow instead. */
+static const char *qr_status_text(panel_wifi_state_t state,
+                                  const char *detail)
+{
+    if (state == PANEL_WIFI_AUTH_FAILED)
+        return "Wrong Wi-Fi password - try again from the app";
+    if (state == PANEL_WIFI_FAILED && detail && detail[0]) return detail;
+    if (s_wifi_portal_active) return "Waiting for the phone";
+    if (state == PANEL_WIFI_RECONNECTING && detail && detail[0])
+        return detail;
+    return "";
 }
 
 static void update_status(panel_wifi_state_t state, const char *detail)
@@ -1402,8 +1450,9 @@ void panel_ui_create_wifi_setup(const panel_ui_actions_t *actions)
         s_actions = *actions;
     }
 
-    s_wifi_setup_page = PANEL_WIFI_SETUP_METHODS;
+    s_wifi_setup_page = panel_ui_wifi_initial_page(s_dashboard_wifi_online);
     s_wifi_selected_ssid[0] = '\0';
+    s_wifi_progress_from_qr = false;
     render_wifi_setup();
 }
 
@@ -1425,13 +1474,26 @@ static void render_wifi_setup(void)
             input_event, keyboard_event, &handles);
     } else if (s_wifi_setup_page == PANEL_WIFI_SETUP_PROGRESS) {
         panel_wifi_setup_view_create_progress(
-            s_wifi_selected_ssid, wifi_change_network_event, &handles);
+            s_wifi_progress_from_qr ? "Wi-Fi sent by the OnOfre app"
+                                    : s_wifi_selected_ssid,
+            wifi_change_network_event, &handles);
+    } else if (s_wifi_setup_page == PANEL_WIFI_SETUP_QR) {
+        char payload[PANEL_PORTAL_QR_PAYLOAD_MAX];
+        if (!s_wifi_portal_active ||
+            !panel_portal_build_qr_payload(s_wifi_portal_ssid,
+                                           s_wifi_portal_code, payload,
+                                           sizeof(payload)))
+            payload[0] = '\0';
+        panel_wifi_setup_view_create_qr(
+            s_dashboard_wifi_online, payload, s_wifi_portal_ssid,
+            s_wifi_portal_code, wifi_qr_on_screen_event, wifi_qr_show_event,
+            wifi_qr_on_screen_event, &handles);
+        memset(payload, 0, sizeof(payload));
     } else {
         panel_wifi_setup_view_create_methods(
-            dashboard_return_available(), s_wifi_portal_active,
-            s_wifi_portal_ssid, s_wifi_portal_code, setup_back_event,
-            wifi_method_scan_event, wifi_method_manual_event, forget_event,
-            &handles);
+            dashboard_return_available(), setup_back_event,
+            wifi_method_app_event, wifi_method_scan_event,
+            wifi_method_manual_event, forget_event, &handles);
     }
     s_status_badge = handles.status_badge;
     s_status_detail = handles.status;
@@ -2753,14 +2815,23 @@ void panel_ui_apply_wifi_event(const panel_wifi_event_t *event)
         return;
     }
 
-    const panel_wifi_setup_page_t next_page =
+    panel_wifi_setup_page_t next_page =
         panel_ui_wifi_page_after_state(s_wifi_setup_page, event->state);
+    if (s_wifi_setup_page == PANEL_WIFI_SETUP_PROGRESS &&
+        s_wifi_progress_from_qr)
+        next_page = panel_ui_wifi_qr_progress_page_after_state(event->state);
     if (next_page != s_wifi_setup_page) {
+        s_wifi_progress_from_qr =
+            next_page == PANEL_WIFI_SETUP_PROGRESS &&
+            s_wifi_setup_page == PANEL_WIFI_SETUP_QR;
         s_wifi_setup_page = next_page;
         render_wifi_setup();
     }
 
     update_status(event->state, event->detail);
+    if (s_wifi_setup_page == PANEL_WIFI_SETUP_QR && s_status_detail)
+        lv_label_set_text(s_status_detail,
+                          qr_status_text(event->state, event->detail));
     if (s_view != VIEW_WIFI_SETUP ||
         s_wifi_setup_page != PANEL_WIFI_SETUP_SCAN || !s_network_dropdown) {
         return;

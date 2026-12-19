@@ -1028,6 +1028,15 @@ bool connect_requested(const char *ssid, const char *password, void *)
     return true;
 }
 
+bool setup_portal_requested(void *)
+{
+    if (panel_wifi_request_setup_portal() != ESP_OK) {
+        show_request_error("Phone setup request queue is full");
+        return false;
+    }
+    return true;
+}
+
 void forget_requested(void *)
 {
     if (panel_wifi_forget() != ESP_OK) {
@@ -1447,6 +1456,7 @@ extern "C" void panel_controller_start(void)
         .timezone_requested = timezone_requested,
         .connect_requested = connect_requested,
         .forget_requested = forget_requested,
+        .setup_portal_requested = setup_portal_requested,
         .context = nullptr,
     };
     panel_platform_lock();

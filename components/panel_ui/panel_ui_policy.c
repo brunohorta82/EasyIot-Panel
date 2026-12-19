@@ -225,7 +225,8 @@ bool panel_ui_wifi_methods_need_refresh(panel_wifi_setup_page_t page,
                                         bool previous_portal_active,
                                         bool portal_active)
 {
-    return page == PANEL_WIFI_SETUP_METHODS &&
+    return (page == PANEL_WIFI_SETUP_METHODS ||
+            page == PANEL_WIFI_SETUP_QR) &&
            previous_portal_active != portal_active;
 }
 
@@ -235,6 +236,9 @@ panel_wifi_setup_page_t panel_ui_wifi_page_after_state(
     if (current == PANEL_WIFI_SETUP_METHODS &&
         (state == PANEL_WIFI_CONNECTING ||
          state == PANEL_WIFI_RECONNECTING))
+        return PANEL_WIFI_SETUP_PROGRESS;
+    /* Saved-network retries (RECONNECTING) must keep the QR visible. */
+    if (current == PANEL_WIFI_SETUP_QR && state == PANEL_WIFI_CONNECTING)
         return PANEL_WIFI_SETUP_PROGRESS;
     if (current == PANEL_WIFI_SETUP_PROGRESS &&
         (state == PANEL_WIFI_AUTH_FAILED || state == PANEL_WIFI_FAILED))
@@ -248,4 +252,18 @@ panel_wifi_setup_page_t panel_ui_wifi_page_after_state(
 panel_wifi_setup_page_t panel_ui_wifi_change_network_page(void)
 {
     return PANEL_WIFI_SETUP_SCAN;
+}
+
+panel_wifi_setup_page_t panel_ui_wifi_initial_page(bool online)
+{
+    return online ? PANEL_WIFI_SETUP_METHODS : PANEL_WIFI_SETUP_QR;
+}
+
+panel_wifi_setup_page_t panel_ui_wifi_qr_progress_page_after_state(
+    panel_wifi_state_t state)
+{
+    if (state == PANEL_WIFI_AUTH_FAILED || state == PANEL_WIFI_FAILED ||
+        state == PANEL_WIFI_UNCONFIGURED)
+        return PANEL_WIFI_SETUP_QR;
+    return PANEL_WIFI_SETUP_PROGRESS;
 }
